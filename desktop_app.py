@@ -28,7 +28,7 @@ from video_uniquifier import (
 
 
 VIDEO_FILTER = f"视频文件 ({';'.join('*' + ext for ext in sorted(VIDEO_EXTENSIONS))})"
-REPOSITORY_URL = "https://github.com/w2968066/yidaobujian"
+REPOSITORY_URL = "https://github.com/wuhaomin/yidaobujian"
 DEFAULT_OUTPUT = Path.home() / "Movies" / "Yidaobujian" if sys.platform == "darwin" else APP_DIR / "output_v4"
 LOG = logging.getLogger("yidaobujian.diagnostics")
 LOG_DIR = (
@@ -177,7 +177,7 @@ class Api:
         info = {
             "ffmpeg_ok": False, "nvenc_ok": False, "libx264_ok": False,
             "default_output": str(DEFAULT_OUTPUT), "wechat": read_wechat(),
-            "version": read_version(),
+            "version": read_version(), "repository_url": REPOSITORY_URL,
         }
         try:
             ffmpeg = get_binary("ffmpeg")

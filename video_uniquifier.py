@@ -524,8 +524,12 @@ def build_ffmpeg_command(
         cmd.extend(["-map", "[aout]"])
 
     # 后台静默：剥离元数据 + 伪造时间
-    cmd.extend(["-map_metadata", "-1"])
+    # -map_metadata -1 去全局标签，-map_metadata:s -1 去流级标签，-map_chapters -1 删掉章节结构
+    # （章节标题会被 -map_metadata -1 顺带清掉，但章节时间轴仍会残留，必须显式关掉）
+    cmd.extend(["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"])
     cmd.extend(["-metadata", f"creation_time={p['creation_time']}"])
+    # 抹掉 FFmpeg / 编码器的版本指纹，只留下上面伪造的 creation_time
+    cmd.extend(["-fflags", "+bitexact"])
 
     # 单次重编码（NVENC / libx264）
     if encoder == "libx264":
@@ -540,6 +544,8 @@ def build_ffmpeg_command(
             "-subq", str(p["subq"]),
             "-b_strategy", str(p["b_strategy"]),
             "-pix_fmt", "yuv420p",
+            # 只在 libx264 上开 bitexact：去掉 x264 版本 SEI，NVENC 不保证支持该标志
+            "-flags:v", "+bitexact",
         ])
     else:
         cmd.extend([
@@ -555,7 +561,7 @@ def build_ffmpeg_command(
         ])
 
     if meta["has_audio"]:
-        cmd.extend(["-c:a", "aac", "-b:a", f"{p['audio_bitrate']}k"])
+        cmd.extend(["-c:a", "aac", "-b:a", f"{p['audio_bitrate']}k", "-flags:a", "+bitexact"])
 
     cmd.extend(["-movflags", "+faststart", str(output_path)])
     return cmd
