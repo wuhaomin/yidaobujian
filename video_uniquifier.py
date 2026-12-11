@@ -217,9 +217,12 @@ def sample_params(
         cb_gm = round(rng.uniform(-cb_max, cb_max), 4)
         cb_bm = round(rng.uniform(-cb_max, cb_max), 4)
         # 轻度低频光影漂移（最高控制在 0.28 以内，绝不压黑顶部）
-        vignette_angle = round((0.08 + 0.20 * cl) * rng.uniform(0.85, 1.15), 3)
-        vignette_amp = round(0.03 + 0.05 * cl, 3)
-        vignette_drift = round(0.06 + 0.12 * cl, 3)
+        # 注意：FFmpeg 的 vignette 是「镜头圆锥」模型，中心一离开画面中心，
+        # 落在锥体之外的区域会被直接乘成 0（纯黑）。原实现的漂移高达 0.144
+        # （画面高度的 14%），必然在顶部压出一条黑边，因此这里把角度与漂移都压到安全区。
+        vignette_angle = round((0.10 + 0.08 * cl) * rng.uniform(0.90, 1.10), 3)
+        vignette_amp = round(0.01 + 0.02 * cl, 3)
+        vignette_drift = round(0.01 + 0.03 * cl, 3)
         noise = 1 if cl < 0.45 else (2 if cl < 0.80 else 3)
         unsharp = round(0.08 + 0.22 * cl, 2)
     else:
