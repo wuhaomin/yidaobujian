@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import webbrowser
+import base64
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -217,6 +218,27 @@ class Api:
         )
         return describe_videos(paths or ())
 
+    @log_exceptions("读取素材预览")
+    def get_preview(self, path: str, at: float = 0.0) -> str:
+        """抽取素材的一帧并返回 data URL，供界面框选水印区域。"""
+        source = Path(path).resolve()
+        if source.suffix.lower() not in VIDEO_EXTENSIONS:
+            raise ValueError("不支持的文件类型")
+        try:
+            offset = max(0.0, min(3600.0, float(at)))
+        except (TypeError, ValueError):
+            offset = 0.0
+        with TemporaryDirectory(prefix=".yidaobujian-preview-") as scratch:
+            target = Path(scratch) / "preview.jpg"
+            command = [
+                get_binary("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", f"{offset:.3f}", "-i", str(source),
+                "-frames:v", "1", "-vf", "scale=540:-2", "-q:v", "5", str(target),
+            ]
+            subprocess.run(command, capture_output=True, check=True, timeout=30, **NO_WINDOW)
+            payload = target.read_bytes()
+        return "data:image/jpeg;base64," + base64.b64encode(payload).decode("ascii")
+
     @log_exceptions("选择输出目录")
     def pick_output_dir(self) -> str:
         paths = self._window.create_file_dialog(webview.FileDialog.FOLDER)
@@ -288,6 +310,19 @@ class Api:
 
             options = dict(payload["options"])
             options.update(force_9_16=bool(payload["force916"]), allow_hflip=bool(payload["allowHflip"]))
+            # 去水印区域：只接受比例数值，越界或类型不对就整段丢弃（等价于不启用）
+            region = options.get("wm_region")
+            if isinstance(region, dict):
+                try:
+                    cleaned = {key: float(region[key]) for key in ("x", "y", "w", "h")}
+                except (KeyError, TypeError, ValueError):
+                    cleaned = None
+                if cleaned and all(0.0 <= value <= 1.0 for value in cleaned.values()):
+                    options["wm_region"] = cleaned
+                else:
+                    options.pop("wm_region", None)
+            else:
+                options.pop("wm_region", None)
             for binary in ("ffmpeg", "ffprobe"):
                 get_binary(binary)
         except (KeyError, OSError, TypeError, ValueError) as exc:

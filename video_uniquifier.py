@@ -151,6 +151,11 @@ def sample_params(
     force_9_16 = bool(options.get("force_9_16", True))
     allow_hflip = bool(options.get("allow_hflip", False))
 
+    # 去水印区域：源片尺寸比例，界面框选后传入
+    wm_region = options.get("wm_region")
+    if not isinstance(wm_region, dict):
+        wm_region = None
+
     fake_dt = datetime.now(timezone.utc) - timedelta(
         days=rng.randint(0, 30),
         hours=rng.randint(0, 23),
@@ -299,6 +304,7 @@ def sample_params(
     return {
         "seed": seed,
         "creation_time": fake_dt.strftime("%Y-%m-%dT%H:%M:%S.000000Z"),
+        "wm_region": wm_region,
         # 编码拓扑重洗（后台静默）
         "cq": cq,
         "gop": rng.randint(40, 78),
@@ -371,6 +377,32 @@ def sample_params(
     }
 
 
+def build_delogo_filter(meta: Dict[str, Any], region: Any) -> str:
+    """生成 delogo 滤镜串。
+
+    区域用「源片尺寸的比例」表示，这样同一套参数能套用到不同分辨率的素材上。
+    delogo 要求区域完全落在画面内且四周留出插值余量，越界会直接报 Invalid argument。
+    """
+    if not isinstance(region, dict):
+        return ""
+    try:
+        fx, fy = float(region["x"]), float(region["y"])
+        fw, fh = float(region["w"]), float(region["h"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if not all(0.0 <= v <= 1.0 for v in (fx, fy, fw, fh)) or fw <= 0 or fh <= 0:
+        return ""
+
+    src_w, src_h = int(meta["width"]), int(meta["height"])
+    x = max(1, int(round(fx * src_w)))
+    y = max(1, int(round(fy * src_h)))
+    w = min(int(round(fw * src_w)), src_w - x - 1)
+    h = min(int(round(fh * src_h)), src_h - y - 1)
+    if w < 8 or h < 8:
+        return ""
+    return f"delogo=x={x}:y={y}:w={w}:h={h}"
+
+
 def build_ffmpeg_command(
     input_path: Path,
     output_path: Path,
@@ -388,21 +420,30 @@ def build_ffmpeg_command(
 
     filter_parts: List[str] = []
 
+    # 0. 去水印：必须作用在裁剪/运镜之前的源片上，否则水印会随平移漂出固定区域。
+    #    在源片分辨率下处理，区域最小，放大后的插值痕迹也更轻。
+    delogo_filter = build_delogo_filter(meta, p.get("wm_region"))
+    if delogo_filter:
+        filter_parts.append(f"[0:v]{delogo_filter}[v_clean]")
+        src_label = "v_clean"
+    else:
+        src_label = "0:v"
+
     # 1. 时间域：3 段非线性变速或线性变速
     if p["use_speed_ramp"]:
         t1, t2 = p["ramp_t1"], p["ramp_t2"]
         s1, s2, s3 = p["ramp_speeds"]
-        filter_parts.append("[0:v]split=3[vs1][vs2][vs3]")
+        filter_parts.append(f"[{src_label}]split=3[vs1][vs2][vs3]")
         filter_parts.append(f"[vs1]trim=start=0:end={t1:.3f},setpts=(PTS-STARTPTS)/{s1:.4f}[vseg1]")
         filter_parts.append(f"[vs2]trim=start={t1:.3f}:end={t2:.3f},setpts=(PTS-STARTPTS)/{s2:.4f}[vseg2]")
         filter_parts.append(f"[vs3]trim=start={t2:.3f},setpts=(PTS-STARTPTS)/{s3:.4f}[vseg3]")
         filter_parts.append("[vseg1][vseg2][vseg3]concat=n=3:v=1:a=0[v_spd]")
         v_in_label = "v_spd"
     elif abs(p["speed"] - 1.0) > 1e-4:
-        filter_parts.append(f"[0:v]setpts=PTS/{p['speed']:.4f}[v_spd]")
+        filter_parts.append(f"[{src_label}]setpts=PTS/{p['speed']:.4f}[v_spd]")
         v_in_label = "v_spd"
     else:
-        v_in_label = "0:v"
+        v_in_label = src_label
 
     # 2. 空间域：极缓稳定器运镜 + 安全裁剪 + 轻度色彩光影
     v_filters: List[str] = []
